@@ -41,7 +41,7 @@
 #endif
 
 #ifndef OTA_TOPIC
-#define OTA_TOPIC "dispositivo/device1/ota"
+#define OTA_TOPIC "flota/esp32-s3/ota"
 #endif
 
 #ifdef ROOT_CA_DESDE_ENTORNO

@@ -100,7 +100,7 @@ jobs:
           pip install 'paho-mqtt==2.2.0'
           python3 scripts/avisar_ota.py
         env:
-          DEVICE_TOPIC: dispositivo/device1/ota
+          DEVICE_TOPIC: flota/esp32-s3/ota
           MQTT_PORT: ${{ secrets.MQTT_PORT }}
           MQTT_USER: ${{ secrets.MQTT_USER }}
           MQTT_PASSWORD: ${{ secrets.MQTT_PASSWORD }}
