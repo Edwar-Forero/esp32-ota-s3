@@ -1,0 +1,107 @@
+name: OTA Update to ESP32-S3 via S3 and MQTT TLS
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*.*.*'
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+
+    env:
+      S3_BUCKET_NAME: ${{ secrets.S3_BUCKET_NAME }}
+      MQTT_SERVER: ${{ secrets.MQTT_SERVER }}
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: |
+          python3 -m venv ~/.platformio/penv
+          ~/.platformio/penv/bin/pip install --upgrade pip platformio
+          echo "$HOME/.platformio/penv/bin" >> $GITHUB_PATH
+
+      - name: Set firmware version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "FIRMWARE_VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
+          else
+            DATE=$(date -u +"%Y-%m-%d_%H-%M")
+            echo "FIRMWARE_VERSION=dev-${DATE}" >> $GITHUB_ENV
+          fi
+
+      - name: Set firmware filename
+        run: echo "FIRMWARE_NAME=firmware_${FIRMWARE_VERSION}.bin" >> $GITHUB_ENV
+
+      - name: Build firmware
+        run: platformio run
+        env:
+          COUNTRY: ${{ secrets.COUNTRY }}
+          STATE: ${{ secrets.STATE }}
+          CITY: ${{ secrets.CITY }}
+          MQTT_PORT: ${{ secrets.MQTT_PORT }}
+          MQTT_USER: ${{ secrets.MQTT_USER }}
+          MQTT_PASSWORD: ${{ secrets.MQTT_PASSWORD }}
+          WIFI_SSID: ${{ secrets.WIFI_SSID }}
+          WIFI_PASSWORD: ${{ secrets.WIFI_PASSWORD }}
+          ROOT_CA: ${{ secrets.ROOT_CA }}
+
+      - name: Upload compiled firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.FIRMWARE_NAME }}
+          path: .pio/build/esp32dev/firmware.bin
+
+      - name: Upload to S3
+        if: startsWith(github.ref, 'refs/tags/') && env.S3_BUCKET_NAME != ''
+        run: |
+          aws s3 cp .pio/build/esp32dev/firmware.bin \
+            "s3://${S3_BUCKET_NAME}/${FIRMWARE_NAME}" \
+            --content-type application/octet-stream
+          echo "Subido a s3://${S3_BUCKET_NAME}/${FIRMWARE_NAME}"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+
+      - name: Generate pre-signed S3 URL
+        if: startsWith(github.ref, 'refs/tags/') && env.S3_BUCKET_NAME != ''
+        run: |
+          URL=$(aws s3 presign "s3://${S3_BUCKET_NAME}/${FIRMWARE_NAME}" --expires-in 604800)
+          echo "::add-mask::$URL"
+          echo "FIRMWARE_URL=$URL" >> $GITHUB_ENV
+          echo "URL pre-firmada generada (valida por 7 dias)"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+
+      - name: Publish MQTT OTA message
+        if: startsWith(github.ref, 'refs/tags/') && env.S3_BUCKET_NAME != '' && env.MQTT_SERVER != ''
+        run: |
+          pip install 'paho-mqtt==2.2.0'
+          python3 scripts/avisar_ota.py
+        env:
+          DEVICE_TOPIC: dispositivo/device1/ota
+          MQTT_PORT: ${{ secrets.MQTT_PORT }}
+          MQTT_USER: ${{ secrets.MQTT_USER }}
+          MQTT_PASSWORD: ${{ secrets.MQTT_PASSWORD }}
+          MQTT_TLS: ${{ secrets.MQTT_TLS }}
